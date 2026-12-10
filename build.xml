@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="BT05-Nhom05" default="default" basedir=".">
+    <description>Builds, tests, and runs the project BT05-Nhom05.</description>
+    <import file="nbproject/build-impl.xml"/>
+
+    <!-- Sao chep driver MySQL va db.properties vao dist/ sau khi dong goi jar.
+         Nho vay chay duoc bang: java -jar dist/BT05-Nhom05.jar -->
+    <target name="-post-jar">
+        <mkdir dir="${dist.dir}/lib"/>
+        <copy todir="${dist.dir}/lib" flatten="true" quiet="true">
+            <path>
+                <pathelement path="${javac.classpath}"/>
+            </path>
+        </copy>
+        <copy file="db.properties" todir="${dist.dir}" quiet="true" failonerror="false"/>
+    </target>
+</project>

@@ -1,0 +1,15 @@
+# Kết quả biên dịch của Ant / NetBeans
+build/
+dist/
+nbproject/private/
+
+# Log sinh ra khi chạy
+logs/
+*.log
+
+# IDE, hệ điều hành
+.idea/
+*.iml
+.vscode/
+Thumbs.db
+*.class
