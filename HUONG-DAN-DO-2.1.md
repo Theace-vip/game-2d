@@ -173,3 +173,67 @@ Video cần dài **5–7 phút**, có tiếng nói, quay **1920 × 1080**. Dùng
 | Hai máy lệch giờ | Đo một chiều bằng đồng hồ hai máy | Chỉ dùng RTT, không dùng chênh lệch đồng hồ |
 | Tệp CSV có số của lần đo trước | Client ghi nối thêm vào tệp cũ | Xoá tệp trước khi chạy lần đo mới |
 | Số giây không đúng 60 | Tính giờ bằng tay | Ghi số giây thật ở dòng tổng kết vào báo cáo |
+
+## 8. Kịch bản nhanh cho đủ bảng 2.1 (khoảng 15 phút)
+
+Điểm quan trọng: mỗi tệp CSV có **cả ba** loại dòng `udp_ping`, `tcp_ping`, `state`. Một lần đo cho ra số UDP **và** số TCP. Vì vậy 3 lần đo điều kiện 0% dùng luôn cho cả dòng TCP 0% và UDP 0%. Tổng cộng **9 lần chạy**, không phải 12.
+
+| Đợt | Clumsy trên máy B | Tên lần đo | Số lần |
+|---|---|---|---|
+| 1 | **Stop** (tắt) | `udp0-lan1`, `udp0-lan2`, `udp0-lan3` | 3 |
+| 2 | lọc UDP 6051, Drop 15%, **chỉ Inbound** | `udp15-lan1`, `udp15-lan2`, `udp15-lan3` | 3 |
+| 3 | lọc TCP 6050, Drop 15%, **chỉ Inbound** | `tcp15-lan1`, `tcp15-lan2`, `tcp15-lan3` | 3 |
+
+Mỗi lần đo khoảng 90 giây. Chạy liền 3 lần trong một đợt, chỉ đổi clumsy khi sang đợt mới.
+
+Chỉ tick **một chiều** (Inbound) khi đặt 15%. Nếu tick cả hai chiều thì mỗi gói khứ hồi bị bỏ hai lần: `0,85 × 0,85 ≈ 0,72`, tức mất gói khứ hồi khoảng 28%, không còn là 15% nữa.
+
+### 8.1. Máy chủ (máy A) làm gì
+
+1. Giữ cửa sổ máy chủ đang chạy suốt buổi đo. Không bật clumsy trên máy này.
+2. Mở client, máy chủ nhập `127.0.0.1`, cổng `6050`, đăng nhập `player2 / 123456`.
+3. Mỗi ván: bấm **Sẵn sàng**. Khi ván chạy, giữ nhân vật di chuyển liên tục (bấm phím), thỉnh thoảng bấm `SPACE`.
+4. Khi máy B thoát ván, máy A tự về phòng chờ: bấm **Sẵn sàng** lại cho ván sau.
+
+### 8.2. Máy B (máy đo) làm gì — 5 bước cho mỗi lần
+
+1. Mở `cmd`, gõ một lệnh (tệp CSV trùng tên cũ tự bị xoá):
+   ```
+   D:\NHOM05\do-do.bat udp0-lan1
+   ```
+2. Đăng nhập `player1 / 123456`, máy chủ `100.96.7.23`, cổng `6050`.
+3. Bấm **Sẵn sàng**. Khi cửa sổ chơi hiện ra, giữ nhân vật di chuyển liên tục khoảng 65 giây.
+4. Bấm **X** để đóng cửa sổ chơi, chọn **Yes**. Cửa sổ cmd in dòng `Do xong ...` → chụp ảnh dòng này.
+5. Bấm phím bất kỳ để đóng cửa sổ cmd, rồi chạy lệnh cho lần đo tiếp theo.
+
+Đổi tên trong lệnh theo bảng ở trên. Muốn đo lại một lần đã lỗi thì chạy lại đúng tên đó, tệp cũ bị xoá trước khi ghi.
+
+### 8.3. Hai bộ lọc clumsy dùng trong kịch bản
+
+```
+udp and (udp.DstPort == 6051 or udp.SrcPort == 6051) and not loopback
+tcp and (tcp.DstPort == 6050 or tcp.SrcPort == 6050) and not loopback
+```
+
+Với cả hai: **Drop** ☑, **Chance 15.0**, chỉ tick **Inbound**, bấm **Start** khi bắt đầu ván và **Stop** khi đóng cửa sổ chơi.
+
+### 8.4. Lấy số sau khi đủ 9 tệp
+
+Chạy:
+```
+D:\NHOM05\xem-ket-qua.bat
+```
+
+Script in cho từng tệp: RTT trung bình/nhỏ nhất/lớn nhất/p95 của `udp_ping` và `tcp_ping`, khoảng cách gói `state`, số lần "giật" > 200 ms, và tỉ lệ mất gói. Cách điền bảng 2.1:
+
+| Dòng bảng 2.1 | Lấy từ tệp |
+|---|---|
+| UDP 0%: RTT trung bình, lớn nhất | `udp0-lan*` → `udp_ping` |
+| UDP 15%: RTT trung bình, lớn nhất, mất gói | `udp15-lan*` → `udp_ping` (dòng `UDP ping mất gói ước tính`) |
+| TCP 0% | `udp0-lan*` → `tcp_ping` (cùng tệp, số TCP có sẵn) |
+| TCP 15% | `tcp15-lan*` → `tcp_ping` |
+| Số lần giật > 200 ms | dòng `Số lần "giật" > 200 ms` của mỗi tệp |
+
+Ghi trung bình 3 lần cho mỗi ô. Ghi số giây thật ở dòng tổng kết, không ghi 60 nếu đo 65 giây.
+
+Ghi chú: lần đo `udp15-lan1` đã chạy trước khi có kịch bản này dùng **cả hai chiều**, nên mất gói khứ hồi là 32,3% và `STATE` một chiều là 18,5%. Chạy lại theo mục 8 nếu muốn số sát 15% và thống nhất một cách đặt.

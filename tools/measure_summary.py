@@ -72,15 +72,28 @@ def main():
         stat("TCP probe – RTT", [r["rtt"] for r in ping_tcp])
         stat("STATE – khoảng cách", [r["gap"] for r in states])
 
+        # Mất gói = số seq trong khoảng [nhỏ nhất, lớn nhất] trừ số dòng có thật.
+        # Không dùng "seq lớn nhất - số dòng", vì khi chỉ lấy --window giây cuối thì
+        # seq bắt đầu từ giữa, cách tính đó báo mất gói sai.
         if ping_udp:
-            sent = max(r["seq"] for r in ping_udp)
-            print(f"  UDP ping mất gói ước tính     {100.0 * (sent - len(ping_udp)) / sent:6.1f} %  "
-                  f"(seq lớn nhất {sent}, nhận {len(ping_udp)})")
+            lo = min(r["seq"] for r in ping_udp)
+            hi = max(r["seq"] for r in ping_udp)
+            span = hi - lo + 1
+            print(f"  UDP ping mất gói ước tính     {100.0 * (span - len(ping_udp)) / span:6.1f} %  "
+                  f"(seq {lo}..{hi}, nhận {len(ping_udp)}/{span})")
         if ping_tcp:
-            sent = max(r["seq"] for r in ping_tcp)
-            print(f"  TCP probe mất gói ước tính    {100.0 * (sent - len(ping_tcp)) / sent:6.1f} %  "
-                  f"(seq lớn nhất {sent}, nhận {len(ping_tcp)})")
+            lo = min(r["seq"] for r in ping_tcp)
+            hi = max(r["seq"] for r in ping_tcp)
+            span = hi - lo + 1
+            print(f"  TCP probe mất gói ước tính    {100.0 * (span - len(ping_tcp)) / span:6.1f} %  "
+                  f"(seq {lo}..{hi}, nhận {len(ping_tcp)}/{span})")
         if states:
+            lo = min(r["seq"] for r in states)
+            hi = max(r["seq"] for r in states)
+            span = hi - lo + 1
+            # STATE chỉ đi một chiều (server -> client) nên gần với tỉ lệ đặt trong clumsy nhất.
+            print(f"  STATE một chiều mất gói       {100.0 * (span - len(states)) / span:6.1f} %  "
+                  f"(seq {lo}..{hi}, nhận {len(states)}/{span})")
             jumps = [r for r in states if r["gap"] > 200]
             print(f"  Số lần \"giật\" > 200 ms       {len(jumps):6d} lần")
 
