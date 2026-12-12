@@ -11,9 +11,12 @@ import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.FileWriter;
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
@@ -138,6 +141,18 @@ public final class GameFrame extends JFrame {
     private volatile boolean ownPositionKnown;
     private volatile boolean tableDirty = true;
 
+    /** Che do do so lieu (bat bang -Dbt05.measure=<ten>): ghi CSV tung goi. */
+    private final String measureName = System.getProperty("bt05.measure", "").trim();
+    private final boolean measure = !measureName.isEmpty();
+    private PrintWriter measureOut;
+    private int measurePingSent;
+    private int measurePingRecv;
+    private int measureTcpSent;
+    private int measureTcpRecv;
+    private long measureStartedMs;
+    private long lastStateNanos;
+    private int tcpProbeSeq;
+
     private int seq;
     private int pingSeq;
     private int pingAck;
@@ -212,6 +227,7 @@ public final class GameFrame extends JFrame {
         pack();
         setLocationRelativeTo(null);
 
+        initMeasure();
         lastTickNanos = System.nanoTime();
         lastPingNanos = lastTickNanos;
         tickTimer = new Timer(50, e -> tick());
@@ -510,9 +526,14 @@ public final class GameFrame extends JFrame {
         board.setOwn(myId, myX, myY, myScore);
         board.repaint();
 
-        if (now - lastPingNanos >= 1_000_000_000L) {
+        // Che do do: ping 20 lan/giay (thay vi 1 lan/giay) va them mot goi TCP de do RTT kenh TCP.
+        long pingPeriod = measure ? 50_000_000L : 1_000_000_000L;
+        if (now - lastPingNanos >= pingPeriod) {
             sendPing();
             lastPingNanos = now;
+        }
+        if (measure) {
+            sendTcpProbe();
         }
         updateLabels();
         if (tableDirty && System.currentTimeMillis() - lastTableRefresh > 200) {
@@ -540,7 +561,18 @@ public final class GameFrame extends JFrame {
         bb.putLong(token);
         bb.putInt(++pingSeq);
         bb.putLong(System.nanoTime());
+        measurePingSent++;
         send(bb.array(), 29);
+    }
+
+    /**
+     * Goi do RTT kenh TCP: gui chat "#m <seq> <nanoTime>". Server phat lai cho moi nguoi,
+     * ke ca nguoi gui, nen client tinh duoc khu hoi ma khong can sua server.
+     */
+    private void sendTcpProbe() {
+        measureTcpSent++;
+        net.send(Protocol.T_CHAT, new Frames.Writer()
+                .str("#m " + (++tcpProbeSeq) + " " + System.nanoTime()).bytes());
     }
 
     private void send(byte[] data, int length) {
@@ -592,7 +624,13 @@ public final class GameFrame extends JFrame {
         int type = bb.get() & 0xFF;
 
         if (type == (Protocol.U_STATE & 0xFF)) {
-            bb.getInt();                             // stateSeq
+            int stateSeq = bb.getInt();
+            if (measure) {
+                long nowNanos = System.nanoTime();
+                double gap = lastStateNanos == 0 ? Double.NaN : (nowNanos - lastStateNanos) / 1e6;
+                lastStateNanos = nowNanos;
+                measureRow("state", stateSeq, Double.NaN, gap);
+            }
             int left = bb.getShort() & 0xFFFF;
             int count = bb.get() & 0xFF;
             List<BoardPanel.Spot> spots = new ArrayList<>(count);
@@ -641,6 +679,10 @@ public final class GameFrame extends JFrame {
             double rtt = (System.nanoTime() - sentNanos) / 1e6;
             pingAck++;
             rttLast = rtt;
+            if (measure) {
+                measurePingRecv++;
+                measureRow("udp_ping", pingSeq, rtt, Double.NaN);
+            }
         }
     }
 
@@ -736,6 +778,10 @@ public final class GameFrame extends JFrame {
     }
 
     public void appendChat(String from, String text) {
+        if (text != null && text.startsWith("#m ")) {
+            handleTcpProbe(text);
+            return;
+        }
         SwingUtilities.invokeLater(() -> {
             chatArea.append(from + ": " + text + "\n");
             chatArea.setCaretPosition(chatArea.getDocument().getLength());
@@ -807,7 +853,73 @@ public final class GameFrame extends JFrame {
         new LoginFrame().setVisible(true);
     }
 
+    // ------------------------------------------------------------------
+    // Che do do so lieu (-Dbt05.measure=<ten>)
+    // ------------------------------------------------------------------
+
+    private void initMeasure() {
+        if (!measure) {
+            return;
+        }
+        measureStartedMs = System.currentTimeMillis();
+        String path = "logs/measure-" + measureName + ".csv";
+        try {
+            new java.io.File("logs").mkdirs();
+            measureOut = new PrintWriter(new BufferedWriter(new FileWriter(path, true)));
+            measureOut.println("kind,seq,t_ms,rtt_ms,gap_ms");
+            measureOut.flush();
+            Log.info("Do so lieu: ghi " + path);
+        } catch (IOException e) {
+            Log.error("Khong mo duoc tep do " + path + ": " + e.getMessage());
+        }
+    }
+
+    private synchronized void measureRow(String kind, int seq, double rtt, double gap) {
+        if (measureOut == null) {
+            return;
+        }
+        measureOut.println(kind + "," + seq + "," + System.currentTimeMillis()
+                + "," + (Double.isNaN(rtt) ? "" : String.format("%.2f", rtt))
+                + "," + (Double.isNaN(gap) ? "" : String.format("%.1f", gap)));
+        measureOut.flush();
+    }
+
+    private void handleTcpProbe(String text) {
+        String[] parts = text.trim().split(" ");
+        if (parts.length < 3) {
+            return;
+        }
+        try {
+            int seqNo = Integer.parseInt(parts[1]);
+            long sentNanos = Long.parseLong(parts[2]);
+            double rtt = (System.nanoTime() - sentNanos) / 1e6;
+            if (measure) {
+                measureTcpRecv++;
+                measureRow("tcp_ping", seqNo, rtt, Double.NaN);
+            }
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
+    private void closeMeasure() {
+        if (measureOut == null) {
+            return;
+        }
+        double seconds = (System.currentTimeMillis() - measureStartedMs) / 1000.0;
+        System.out.printf("Do xong %.1f giay: UDP ping gui=%d nhan=%d (mat %.1f%%), "
+                        + "TCP probe gui=%d nhan=%d (mat %.1f%%)%n",
+                seconds, measurePingSent, measurePingRecv, loss(measurePingSent, measurePingRecv),
+                measureTcpSent, measureTcpRecv, loss(measureTcpSent, measureTcpRecv));
+        measureOut.close();
+        measureOut = null;
+    }
+
+    private static double loss(int sent, int received) {
+        return sent == 0 ? 0 : 100.0 * (sent - received) / sent;
+    }
+
     public void closeGame() {
+        closeMeasure();
         closed = true;
         if (tickTimer != null) {
             tickTimer.stop();

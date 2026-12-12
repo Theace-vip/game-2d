@@ -258,12 +258,82 @@ Ghi chú thiết kế:
 - Máy chủ cần mở **TCP 6050** và **UDP 6051** (port forward ở router) hoặc dùng Tailscale/ZeroTier rồi nhập
   IP `100.x.y.z` của máy chủ vào ô "Máy chủ".
 - Client nhận cổng UDP từ `LOGIN_RESULT`, nên không cần nhập cổng UDP.
+- Kịch bản đo mục 2.1 (3 lần × 60 giây, clumsy 15%, ghi RTT từng gói ra CSV) và kịch bản quay video demo:
+  xem `HUONG-DAN-DO-2.1.md` (mục 6 là video) và `tools/measure_summary.py`.
+  Client ghi CSV khi chạy với `-Dbt05.measure=<tên>`, tệp ở `logs/measure-<tên>.csv`. Xoá tệp cũ trước mỗi lần đo, vì client ghi nối thêm.
 - Tạo mất gói để đo: **clumsy** (chạy Administrator) với bộ lọc
   `tcp.DstPort == 6050 or tcp.SrcPort == 6050 or udp.DstPort == 6051 or udp.SrcPort == 6051`, Drop 15%.
 - Số liệu có sẵn trong ứng dụng: dòng `Thong ke:` trong log server (gói nhận, sai định danh, đến muộn, không xác thực)
   và nhãn `RTT … mất gói ping …` trong cửa sổ chơi.
 - Trên Windows, lần đầu chạy server hãy cho phép `java` qua Firewall (Private + Public) cho cả TCP và UDP,
   nếu không máy ở mạng khác sẽ không kết nối được. Kiểm tra nhanh từ máy client: `Test-NetConnection <IP-máy-chủ> -Port 6050`.
+
+### 9.1. Chạy máy chủ từ đầu (Docker MySQL + mở cổng + forward router)
+
+Làm theo thứ tự sau trên **một máy chủ duy nhất**. Máy khác chỉ cần Java.
+
+**Bước 1 – Bật MySQL bằng Docker Desktop** (Chỉ cần nếu máy chưa có MySQL/XAMPP):
+
+```bash
+docker start bt05-mysql
+# Nếu chưa có container, tạo mới (mật khẩu rỗng, khớp db.properties):
+docker run -d --name bt05-mysql -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -p 127.0.0.1:3306:3306 mysql:8.4
+docker ps      # phải thấy 127.0.0.1:3306->3306/tcp
+```
+
+MySQL chỉ mở ở `127.0.0.1` nên không lộ ra ngoài mạng.
+
+**Bước 2 – Biên dịch và chạy máy chủ:**
+
+```bash
+javac -encoding UTF-8 -cp lib/mysql-connector-j-8.4.0.jar -d build/classes -sourcepath src $(find src -name '*.java')
+java -Dfile.encoding=UTF-8 -cp "build/classes;lib/mysql-connector-j-8.4.0.jar" bt05.server.GameServer
+```
+
+Chờ log hiện `TCP dang nghe cong 6050` và `UDP dang nghe cong 6051`. Giữ cửa sổ này mở suốt lúc chơi.
+
+**Bước 3 – Mở Windows Firewall** (PowerShell với quyền Administrator):
+
+```powershell
+New-NetFirewallRule -DisplayName "BT05 TCP 6050" -Direction Inbound -Protocol TCP -LocalPort 6050 -Action Allow
+New-NetFirewallRule -DisplayName "BT05 UDP 6051" -Direction Inbound -Protocol UDP -LocalPort 6051 -Action Allow
+```
+
+Kiểm tra lại: `Get-NetFirewallRule -DisplayName "BT05*"`.
+
+**Bước 4 – Forward cổng ở router** (máy chủ phải có IP LAN cố định):
+
+1. Vào trang quản trị router, thường là `http://192.168.1.1` (xem "Default Gateway" bằng `ipconfig`).
+2. Mở mục **Port Forwarding** / **Virtual Server** / **NAT**.
+3. Thêm 2 luật, IP trong là IP LAN của máy chủ:
+
+   | Tên | Giao thức | Cổng ngoài | IP trong | Cổng trong |
+   |---|---|---|---|---|
+   | BT05-TCP | TCP | 6050 | 192.168.1.8 | 6050 |
+   | BT05-UDP | UDP | 6051 | 192.168.1.8 | 6051 |
+
+4. Nên đặt **DHCP Reservation** cho máy chủ để IP không đổi sau khi khởi động lại.
+
+**Bước 5 – Lấy IP công khai** (mở trên máy chủ): https://ifconfig.me hoặc `curl -4 ifconfig.me`.
+So số này với WAN IP trong trang router. Nếu **khác nhau** thì mạng dùng CGNAT: forward cổng không có tác dụng,
+phải dùng Tailscale/ZeroTier cho cả 2 máy rồi nhập IP `100.x.y.z` của máy chủ vào ô "Máy chủ".
+
+**Bước 6 – Client ở mạng khác kết nối:**
+
+1. Cài JDK 11 trở lên; chép thư mục project sang máy đó (cần `build/classes` và `lib/`).
+2. Chạy: `java -Dfile.encoding=UTF-8 -cp "build/classes;lib/mysql-connector-j-8.4.0.jar" bt05.client.GameClient`
+   (Linux/macOS đổi `;` thành `:`).
+3. Trong cửa sổ đăng nhập:
+   - **Máy chủ (IP/tên miền)**: IP công khai của máy chủ (khác mạng) hoặc `192.168.1.8` (cùng LAN).
+   - **Cổng**: `6050`. Không cần nhập cổng UDP, client nhận từ `LOGIN_RESULT`.
+   - Đăng nhập `player1` … `player4` / `123456`, hoặc bấm **Đăng ký**.
+4. Cần **≥ 2 người bấm Sẵn sàng** thì ván mới bắt đầu.
+
+**Kiểm tra và dừng:**
+
+- Từ máy client: `Test-NetConnection <IP-máy-chủ> -Port 6050` (Windows) hoặc `nc -vz <IP> 6050`.
+- Khi client vào được, log máy chủ hiện `Nguoi choi ... dang nhap`.
+- Dừng: đóng cửa sổ máy chủ, rồi `docker stop bt05-mysql`.
 
 ## 10. Việc nhóm còn phải tự làm
 
